@@ -10,6 +10,7 @@ import com.mcsport.block.ScoreboardBlock;
 import com.mcsport.block.SeatBlock;
 import com.mcsport.block.SoccerGoalBlock;
 import com.mcsport.block.TrophyBlock;
+import com.mcsport.block.VolleyballNetBlock;
 import com.mcsport.match.Club;
 import com.mcsport.match.Team;
 import net.minecraft.world.level.block.Block;
@@ -157,6 +158,10 @@ public class ModBlocks {
                     .strength(1.0F)
                     .sound(SoundType.METAL)
                     .noOcclusion()));
+
+    /** Solid volleyball net barrier placed in a 2-high stack across the court. */
+    public static final RegistryObject<Block> VOLLEYBALL_NET = BLOCKS.register("volleyball_net",
+            () -> new VolleyballNetBlock(VolleyballNetBlock.defaultProperties()));
 
     /** Coloured seat block matching a selectable club. */
     public static RegistryObject<Block> seatFor(Club club) {

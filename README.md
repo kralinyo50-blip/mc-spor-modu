@@ -1,9 +1,11 @@
-# mcsport — Minecraft Forge 1.20.1 Spor (Futbol) Modu
+# mcsport — Minecraft Forge 1.20.1 Spor Modu (Futbol · Voleybol · Basketbol)
 
 mcsport; Minecraft Java Edition 1.20.1 / Forge 47.x için gerçekten çalışan,
-sunucu-otoriter futbol mekanikleri sunan bir moddur. Fizikli bir futbol topu,
-kale blokları, gol algılama, takımlar, skor/maç yönetimi, HUD ve maç ekranı,
-crafting tarifleri ve tam kaynak paketi içerir.
+sunucu-otoriter spor mekanikleri sunan bir moddur. Fizikli çok amaçlı top
+(futbol, basketbol **ve yeni voleybol**), kale blokları, gol algılama, voleybol
+kural motoru (file, 3 dokunuş, servis rotasyonu), takımlar, skor/maç yönetimi,
+maç günü animasyonları (kutlama, kart reaksiyonu, maç öncesi yürüyüş), takım
+maskotları, HUD ve maç ekranı, crafting tarifleri ve tam kaynak paketi içerir.
 
 - **Mod ID:** `mcsport`
 - **Görünen ad:** mcsport
@@ -52,20 +54,24 @@ için bkz. [`docs/HIGGSFIELD_PROMPTS.md`](docs/HIGGSFIELD_PROMPTS.md).
 | `mcsport:ad_board` | Reklam Panosu | Çift yüzlü LED panel; op'lar 48 karaktere kadar yazı yazar, uzun yazı kayar |
 | `mcsport:trophy_block` | Şampiyonluk Kupası | 3B kupa heykeli (mermer kaide + altın kupa, kulp ve ağız detaylı) |
 | `mcsport:stadium_wall` / `stadium_roof` / `stadium_lamp` | Stadyum Duvarı / Çatısı / Lambası | Kapalı arena kabuğu ve projektör ışığı |
+| `mcsport:volleyball_net` | Voleybol Files | Voleybol sahasını ikiye bölen 2 blok katı file (cutout render) |
 
 ### Eşyalar
 
 | Kayıt adı | Türkçe ad | İşlev |
 |---|---|---|
 | `mcsport:soccer_ball` | Futbol Topu | Sağ tık basılı tut → şarj et, bırak → fırlat |
+| `mcsport:basketball` | Basketbol Topu | Aynı atış mekaniği, basketbol fiziği ve dokusu |
+| `mcsport:volleyball` | Voleybol Topu | Aynı atış mekaniği, hafif/uzun havada kalan voleybol fiziği |
 | `mcsport:whistle` | Hakem Düdüğü | Maç yönetim ekranını açar, düdük sesi çalar |
 
 ### Entity
 
 | Kayıt adı | İşlev |
 |---|---|
-| `mcsport:soccer_ball` | Sunucu taraflı fizik simülasyonu yapan spor topu (futbol/basketbol) |
+| `mcsport:soccer_ball` | Sunucu taraflı fizik simülasyonu yapan spor topu (futbol/basketbol/voleybol) |
 | `mcsport:soccer_npc` | AI oyuncu; takıma göre bot, kaleci veya sarı formalı hakem olarak doğar |
+| `mcsport:mascot` | Takım maskotu; tribün önünde durur, zıplar ve el sallar (kırmızı/mavi) |
 
 ### Hakem ve kararları
 - Her maç başında orta nokta yanında bir **hakem NPC'si** doğar (sarı forma, "Hakem" etiketi).
@@ -154,6 +160,27 @@ Tuş ataması Minecraft'ın standart **Seçenekler → Kontroller** menüsündek
 - Yeni saha kurulumunda eski takım atamaları sıfırlanır; bot doğumları
   çarpışmasız nokta denemeleri ve `addFreshEntity` geri bildirimi ile yapılır,
   böylece 1v1 dahil her boyutta eksik bot kalmaz.
+
+### Voleybol (`BallType.VOLLEYBALL` + kural motoru)
+- Kurulumdan spor olarak **Voleybol** seçilir; "Sahayı Kur" ahşap zeminli,
+  çizgili ve **ortada 2 blok katı fileli** bir voleybol sahası inşa eder.
+- **Yan skor:** top kendi sahanda düşerse sayı rakibe, rakip sahanda düşerse sana.
+- **3 dokunuş:** bir tarafın üst üste 4. vuruşu faul; **file teması** ve
+  **çizgi dışı** toplarda son dokunan tarafın rakibi sayı alır.
+- **Servis rotasyonu:** sayıy alan taraf servisi atar; yan değişiminde sıradaki
+  oyuncu döner. Top, servis atılana kadar baseline'da park eder.
+- Kaleci slotu yok, kayma müdahale ve serbest vuruş sahnesi voleybolda devre dışı.
+- Botlar kendi yarılarında bölgeli diziliş tutar, top kendi tarafına gelince
+  koşar ve fileye çarpmadan karşıya doğru vurur; **zorluk** hedef isabetini
+  değiştirir (EASY savurur, HARD korneri bulur).
+
+### Maç günü animasyonları ve maskot
+- **Gol sevinci:** golü atan takımın botları zıplama/yumruk sallama kutlaması oynar.
+- **Kart reaksiyonu:** kart gören bot başı eğik, omuzları düşük "yenilmiş" poza girer.
+- **Maç öncesi yürüyüş:** yeni maçta kadrolar saha kenarında sıraya dizilir,
+  saat donar ve takımlar formationsuna yürüyerek girer.
+- **Maskot:** her iki tribün önünde takım renginde maskot durur, zıplar ve el
+  sallar; saha kurulunca/maç hazırlanınca otomatik doğar.
 
 ### Arayüz
 - Üst orta skorbord: takım isimleri, skor, durum, süre, kendi takımın.

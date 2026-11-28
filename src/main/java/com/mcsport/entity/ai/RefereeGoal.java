@@ -2,6 +2,7 @@ package com.mcsport.entity.ai;
 
 import com.mcsport.entity.SoccerBallEntity;
 import com.mcsport.entity.SoccerNpcEntity;
+import com.mcsport.match.BallType;
 import com.mcsport.match.MatchManager;
 import com.mcsport.match.MatchState;
 import com.mcsport.match.Team;
@@ -143,6 +144,11 @@ public class RefereeGoal extends Goal {
             boolean redScored = manager.getRedScore() != lastRedScore;
             lastRedScore = manager.getRedScore();
             lastBlueScore = manager.getBlueScore();
+            // Volleyball points are announced by the rules engine itself (with
+            // the correct fault/point wording); the referee only observes.
+            if (manager.getSettings().getSport() == BallType.VOLLEYBALL) {
+                return;
+            }
             whistle(serverLevel);
             npc.raiseSignal();
             Component team = Component.translatable((redScored ? Team.RED : Team.BLUE).translationKey());

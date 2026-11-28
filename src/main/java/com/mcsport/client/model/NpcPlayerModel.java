@@ -48,6 +48,33 @@ public class NpcPlayerModel extends HumanoidModel<SoccerNpcEntity> {
             return;
         }
 
+        if (entity.isCelebrating()) {
+            // Jump-and-pump: both arms thrown up, legs hopping in opposition.
+            float pump = Mth.sin(ageInTicks * 0.5F) * 0.6F;
+            rightArm.xRot = -2.4F + pump;
+            leftArm.xRot = -2.4F - pump;
+            rightArm.zRot = 0.2F;
+            leftArm.zRot = -0.2F;
+            rightLeg.xRot = Mth.sin(ageInTicks * 0.5F) * 0.3F;
+            leftLeg.xRot = -Mth.sin(ageInTicks * 0.5F) * 0.3F;
+            body.xRot = 0.05F;
+            head.xRot = -0.1F;
+            return;
+        }
+
+        if (entity.isDejected()) {
+            // Head down, shoulders slumped after a personal foul.
+            head.xRot = 0.5F;
+            body.xRot = 0.25F;
+            rightArm.xRot = 0.5F;
+            leftArm.xRot = 0.5F;
+            rightArm.zRot = 0.1F;
+            leftArm.zRot = -0.1F;
+            rightLeg.xRot = 0.1F;
+            leftLeg.xRot = 0.1F;
+            return;
+        }
+
         if (entity.isSliding()) {
             // Reclined slide: torso back, legs extended toward the ball.
             body.xRot = -1.15F;

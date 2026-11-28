@@ -1,6 +1,7 @@
 package com.mcsport.network.network_packet;
 
 import com.mcsport.advancement.ModCriteriaTriggers;
+import com.mcsport.match.BallType;
 import com.mcsport.match.MatchManager;
 import com.mcsport.match.Team;
 import net.minecraft.network.FriendlyByteBuf;
@@ -43,7 +44,11 @@ public class JoinTeamC2S {
             }
             MatchManager manager = MatchManager.get((ServerLevel) player.level());
             manager.setTeam(player.getUUID(), team);
-            manager.setKeeper(player.getUUID(), keeper && team != Team.SPECTATOR);
+            // Volleyball has no goalkeeper, so the keeper flag is refused
+            // server-side even if a modified client asks for it.
+            boolean wantsKeeper = keeper && team != Team.SPECTATOR
+                    && manager.getSettings().getSport() != BallType.VOLLEYBALL;
+            manager.setKeeper(player.getUUID(), wantsKeeper);
             if (team != Team.SPECTATOR) {
                 ModCriteriaTriggers.TEAM_JOIN.trigger(player, 1);
             }

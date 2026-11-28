@@ -19,8 +19,9 @@ import java.util.Set;
  * unlocks more detail (corner flags, advertising boards, running track,
  * terraced stands on all four sides, floodlights, dugouts, a roof, VIP row,
  * perimeter wall, entrance tunnel, plaza lamps, banners and a trophy) until
- * level 10 becomes a complete enclosed arena. Football and basketball share
- * the decoration pipeline; only the playing surface and goals differ.</p>
+ * level 10 becomes a complete enclosed arena. Football, basketball and
+ * volleyball share the decoration pipeline; only the playing surface, the
+ * goal structures and the volleyball net differ.</p>
  *
  * <p>Only air, replaceable blocks and common natural/building ground blocks
  * are overwritten, so an existing structure next to the stadium is preserved.</p>
@@ -55,9 +56,11 @@ public final class FieldBuilder {
 
     public static FieldBuildResult build(ServerLevel level, BlockPos center, FieldSize size,
                                          BallType sport, Club homeClub, Club awayClub) {
-        return sport == BallType.BASKETBALL
-                ? buildBasketballCourt(level, center, size, homeClub, awayClub)
-                : buildFootball(level, center, size, homeClub, awayClub);
+        return switch (sport) {
+            case BASKETBALL -> buildBasketballCourt(level, center, size, homeClub, awayClub);
+            case VOLLEYBALL -> buildVolleyballCourt(level, center, size, homeClub, awayClub);
+            default -> buildFootball(level, center, size, homeClub, awayClub);
+        };
     }
 
     // ------------------------------------------------------------------
@@ -239,6 +242,88 @@ public final class FieldBuilder {
         BlockPos sensorPos = new BlockPos(cx, playY + BB_HOOP_HEIGHT, lineZ + inward);
         placeIfReplaceable(level, sensorPos, sensorState);
         return sensorPos;
+    }
+
+    // ------------------------------------------------------------------
+    // Volleyball
+    // ------------------------------------------------------------------
+
+    private static final int VOLLEY_NET_HEIGHT = 2;
+    private static final int VOLLEY_ATTACK_LINE = 3;
+
+    /**
+     * Indoor volleyball court: pale wooden floor, white boundary / centre /
+     * attack-line markings, a solid 2-block net straddling the centre line
+     * with posts just outside each sideline. The logical "goal" positions the
+     * manager derives for each side remain the baseline centres, which the
+     * serve placement and the AI zone logic reuse — no sensor blocks are
+     * placed here because volleyball scores from ball-landing detection.
+     */
+    private static FieldBuildResult buildVolleyballCourt(ServerLevel level, BlockPos center, FieldSize size,
+                                                          Club homeClub, Club awayClub) {
+        int halfW = size.getWidth() / 2;
+        int halfL = size.getLength() / 2;
+        int groundY = center.getY() - 1;
+        int playY = center.getY();
+        int placed = 0;
+
+        BlockState floor = Blocks.BIRCH_PLANKS.defaultBlockState();
+        BlockState surround = Blocks.GRAY_CONCRETE.defaultBlockState();
+        BlockState line = ModBlocks.FIELD_LINE.get().defaultBlockState();
+        BlockState net = ModBlocks.VOLLEYBALL_NET.get().defaultBlockState();
+        BlockState post = ModBlocks.GOAL_POST.get().defaultBlockState();
+
+        int margin = 2;
+        for (int x = -halfW - margin; x <= halfW + margin; x++) {
+            for (int z = -halfL - margin; z <= halfL + margin; z++) {
+                BlockPos groundPos = new BlockPos(center.getX() + x, groundY, center.getZ() + z);
+                if (canReplaceGround(level.getBlockState(groundPos))) {
+                    boolean inside = Math.abs(x) <= halfW && Math.abs(z) <= halfL;
+                    level.setBlock(groundPos, inside ? floor : surround, Block.UPDATE_ALL);
+                    placed++;
+                }
+                BlockPos playPos = new BlockPos(center.getX() + x, playY, center.getZ() + z);
+                if (level.getBlockState(playPos).canBeReplaced()
+                        && Math.abs(x) <= halfW && Math.abs(z) <= halfL) {
+                    level.setBlock(playPos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    if (isVolleyballMarking(x, z, halfW, halfL)) {
+                        level.setBlock(playPos, line, Block.UPDATE_ALL);
+                        placed++;
+                    }
+                }
+            }
+        }
+
+        // Net across the centre line plus end posts (set directly: the net may
+        // sit on top of the centre-line carpet and must always be placed).
+        for (int x = -halfW; x <= halfW; x++) {
+            for (int y = playY; y < playY + VOLLEY_NET_HEIGHT; y++) {
+                level.setBlock(new BlockPos(center.getX() + x, y, center.getZ()),
+                        net, Block.UPDATE_ALL);
+                placed++;
+            }
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            int postX = center.getX() + side * (halfW + 1);
+            for (int y = playY; y < playY + VOLLEY_NET_HEIGHT + 1; y++) {
+                level.setBlock(new BlockPos(postX, y, center.getZ()), post, Block.UPDATE_ALL);
+                placed++;
+            }
+        }
+
+        // Logical baselines: red defends north (−Z), blue defends south (+Z).
+        BlockPos redBaseline = new BlockPos(center.getX(), playY, center.getZ() - halfL);
+        BlockPos blueBaseline = new BlockPos(center.getX(), playY, center.getZ() + halfL);
+
+        placed += decorate(level, center, size, halfW, halfL, groundY, playY, homeClub, awayClub);
+
+        return new FieldBuildResult(center, size, redBaseline, blueBaseline, placed);
+    }
+
+    private static boolean isVolleyballMarking(int x, int z, int halfW, int halfL) {
+        // Sidelines, baselines, the hidden centre line and both attack lines.
+        return Math.abs(x) == halfW || Math.abs(z) == halfL
+                || z == 0 || Math.abs(z) == VOLLEY_ATTACK_LINE;
     }
 
     private static boolean isBasketballMarking(int x, int z, int halfW, int halfL) {

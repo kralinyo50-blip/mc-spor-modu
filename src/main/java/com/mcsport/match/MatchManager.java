@@ -1,11 +1,13 @@
 package com.mcsport.match;
 
 import com.mcsport.advancement.ModCriteriaTriggers;
+import com.mcsport.entity.MascotEntity;
 import com.mcsport.entity.SoccerBallEntity;
 import com.mcsport.entity.SoccerNpcEntity;
 import com.mcsport.network.ModNetwork;
 import com.mcsport.network.network_packet.MatchStateS2C;
 import com.mcsport.registry.ModEntities;
+import com.mcsport.registry.ModSounds;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -133,6 +135,44 @@ public class MatchManager extends SavedData {
     private static final int CHASER_REFRESH_INTERVAL = 15;
     private static final double CHASER_HYSTERESIS_SQR = 6.25D;
 
+    // ------------------------------------------------------------------
+    // Volleyball rule state: side-out scoring, 3-touch limit, serve rotation
+    // ------------------------------------------------------------------
+    // Team that struck the ball most recently and how many consecutive touches
+    // they have taken; the fourth touch is a fault.
+    private Team lastVolleyTouch = Team.SPECTATOR;
+    private int volleyTouches;
+    // The ball's strike serial we last accounted for (dedup for the counter).
+    private int volleyTouchSerial = -1;
+    // Team currently due to serve and each side's rotating server index.
+    // On a side-out the winning side advances one position before serving.
+    private Team serveTeam = Team.RED;
+    private int serveRotationRed;
+    private int serveRotationBlue;
+    // True while the ball rests at the serve spot waiting to be put in play.
+    private boolean volleyServePending;
+    // Server tick at which the current serve was parked; after this many
+    // ticks the designated-server lock releases so a human slot that never
+    // serves cannot stall the match forever.
+    private int volleyServeStartTick;
+    private static final int VOLLEY_SERVE_TIMEOUT_TICKS = 400;
+    // Grounded ticks during a live rally, a safety net for missed landings.
+    private int volleyGroundTicks;
+    private static final int VOLLEY_GROUND_FAULT_TICKS = 40;
+    // Net contact window: ball centre (radius 0.22) overlapping the 2-block
+    // centre net — side face at |dz| < 0.5 + r, top face at y < 2 + r. The
+    // small margins keep a cleanly crossing ball (centre above 2.22) legal.
+    private static final double VOLLEY_NET_REACH = 0.75D;
+    private static final double VOLLEY_NET_TOP = 2.25D;
+
+    // ------------------------------------------------------------------
+    // Pre-match walkout: squads enter through the sideline tunnel and walk
+    // to their formation spots while the clock stays frozen.
+    // ------------------------------------------------------------------
+    private boolean walkoutPending;
+    private int walkoutTicks;
+    private static final int WALKOUT_TICKS = 170;
+
     /** Outcome of a bot population run, used for the operator summary message. */
     public record PopulateResult(int redBots, int blueBots, int redPlayers,
                                  int bluePlayers, boolean referee) {
@@ -183,7 +223,23 @@ public class MatchManager extends SavedData {
         if (state != MatchState.RUNNING) {
             return;
         }
+        if (walkoutPending) {
+            beginWalkout(server);
+        }
+        if (walkoutTicks > 0) {
+            // Clock and match rules stay frozen until the squads reach their
+            // formation spots; the HUD countdown simply pauses with us.
+            walkoutTicks--;
+            if (walkoutTicks == 0) {
+                setDirty();
+                broadcast(server);
+            }
+            return;
+        }
         tickPartyEvents(server);
+        if (settings.getSport() == BallType.VOLLEYBALL) {
+            tickVolleyball(server);
+        }
         if (++tickCounter >= 20) {
             tickCounter = 0;
             if (remainingSeconds > 0) {
@@ -258,9 +314,23 @@ public class MatchManager extends SavedData {
         tickCounter = 0;
         state = MatchState.RUNNING;
         // Fresh kick-off: squads respawn facing their new goals and any ball
-        // on the pitch is returned to the centre spot.
+        // on the pitch is returned to the centre spot. Volleyball restarts
+        // from the serving baseline instead.
         populateNpcs(level, server);
-        returnBallToCentre(level);
+        if (settings.getSport() == BallType.VOLLEYBALL) {
+            SoccerBallEntity ball = findNearestBall(level);
+            if (ball != null) {
+                placeVolleyServe(level, ball);
+            } else {
+                ensureKickoffBall(level);
+                ball = findNearestBall(level);
+                if (ball != null) {
+                    placeVolleyServe(level, ball);
+                }
+            }
+        } else {
+            returnBallToCentre(level);
+        }
         broadcast(server);
         server.getPlayerList().broadcastSystemMessage(
                 Component.translatable("message.mcsport.second_half")
@@ -350,12 +420,366 @@ public class MatchManager extends SavedData {
         return state == MatchState.FINISHED && ceremonyTicks > 0;
     }
 
+    // ------------------------------------------------------------------
+    // Pre-match walkout
+    // ------------------------------------------------------------------
+
+    /** True while the squads are marching in from the tunnel. */
+    public boolean isWalkoutActive() {
+        return walkoutTicks > 0;
+    }
+
+    /**
+     * On the first running tick of a fresh match the outfield squads and the
+     * referee are lined up at the sideline tunnel mouth; they then walk to
+     * their formation spots while the clock is frozen. Real players are left
+     * alone — they can watch or join the march themselves.
+     */
+    private void beginWalkout(MinecraftServer server) {
+        walkoutPending = false;
+        if (fieldCenter == null || settings.getSport() == BallType.VOLLEYBALL) {
+            // Volleyball starts directly at the serve (the court is tiny and
+            // the net splits the squads anyway).
+            walkoutTicks = 0;
+            if (fieldCenter != null && settings.getSport() == BallType.VOLLEYBALL) {
+                ServerLevel level = server.overworld();
+                ensureKickoffBall(level);
+                SoccerBallEntity ball = findNearestBall(level);
+                if (ball != null) {
+                    placeVolleyServe(level, ball);
+                }
+            }
+            return;
+        }
+        ServerLevel level = server.overworld();
+        int halfW = settings.getFieldSize().getWidth() / 2;
+        // Queue just inside the +X touchline (behind the ad boards would trap
+        // the column against a 1-block step it cannot climb).
+        int queueX = fieldCenter.getX() + Math.max(1, halfW - 1);
+        AABB searchArea = new AABB(fieldCenter).inflate(96.0D);
+        boolean any = false;
+        int i = 0;
+        for (SoccerNpcEntity npc : level.getEntitiesOfClass(SoccerNpcEntity.class, searchArea)) {
+            if (!npc.isReferee()) {
+                // Alternate above/below the centre line so the column queues
+                // up neatly instead of stacking in one spot.
+                double lane = (i++ % 2 == 0) ? -2.0D : 2.0D;
+                npc.getNavigation().stop();
+                npc.teleportTo(queueX, fieldCenter.getY(), fieldCenter.getZ() + lane);
+                npc.setYRot(-90.0F);
+                any = true;
+            }
+        }
+        if (any) {
+            walkoutTicks = WALKOUT_TICKS;
+            setDirty();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Volleyball rules engine
+    // ------------------------------------------------------------------
+
+    /** Clears the rally/serve bookkeeping for a brand-new match. */
+    private void resetVolleyState() {
+        lastVolleyTouch = Team.SPECTATOR;
+        volleyTouches = 0;
+        volleyTouchSerial = -1;
+        serveTeam = Team.RED;
+        serveRotationRed = 0;
+        serveRotationBlue = 0;
+        volleyServePending = false;
+        volleyGroundTicks = 0;
+    }
+
+    /** True while the server has not yet put the ball into play. */
+    public boolean isVolleyServePending() {
+        return volleyServePending;
+    }
+
+    /** Side that currently holds the serve. */
+    public Team getVolleyServeTeam() {
+        return serveTeam;
+    }
+
+    /**
+     * True while the designated-server lock still holds: the slot may belong
+     * to a real player who is about to serve, so bots must wait. After the
+     * timeout any nearby bot is allowed to take over and keep the match moving.
+     */
+    public boolean isVolleyServeLockActive(ServerLevel level) {
+        return volleyServePending
+                && level.getServer().getTickCount() - volleyServeStartTick
+                        < VOLLEY_SERVE_TIMEOUT_TICKS;
+    }
+
+    /**
+     * Server-side volleyball ruling, run every tick while a match is live:
+     * serve phase, 3-touch limit, net faults, out-of-bounds and the landing
+     * that ends the rally with side-out scoring.
+     */
+    private void tickVolleyball(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        if (fieldCenter == null) {
+            return;
+        }
+        SoccerBallEntity ball = findNearestBall(level);
+        if (ball == null) {
+            return;
+        }
+        int halfW = settings.getFieldSize().getWidth() / 2;
+        int halfL = settings.getFieldSize().getLength() / 2;
+        double dx = ball.getX() - (fieldCenter.getX() + 0.5D);
+        double dz = ball.getZ() - (fieldCenter.getZ() + 0.5D);
+        double ballY = ball.getY();
+        double restY = fieldCenter.getY() + SoccerBallEntity.BALL_RADIUS;
+
+        // 1) Serve phase: the ball sits until the designated server strikes
+        //    it with real intent (a walking nudge must not start the rally).
+        if (volleyServePending) {
+            boolean putInPlay = ballY > restY + 0.25D
+                    || ball.getDeltaMovement().horizontalDistanceSqr() > 0.0625D;
+            if (putInPlay) {
+                volleyServePending = false;
+                volleyGroundTicks = 0;
+            } else {
+                // Keep the parked ball exactly on the spot and feed the
+                // landing detector while it rests, so the strike tick cannot
+                // mistake the parked ball's ground state for a fresh landing.
+                ball.consumeLanding();
+                ball.setDeltaMovement(Vec3.ZERO);
+                return;
+            }
+        }
+
+        // 2) Touch accounting: every strike bumps a serial on the ball; the
+        //    fourth consecutive touch by one side is a fault.
+        int serial = ball.getTouchSerial();
+        if (serial != volleyTouchSerial) {
+            if (serial > volleyTouchSerial) {
+                Team touchTeam = ball.getTouchTeam();
+                if (touchTeam != Team.SPECTATOR) {
+                    if (touchTeam == lastVolleyTouch) {
+                        volleyTouches++;
+                    } else {
+                        lastVolleyTouch = touchTeam;
+                        volleyTouches = 1;
+                    }
+                    if (volleyTouches > 3) {
+                        awardVolleyPoint(level, touchTeam.opponent(),
+                                "message.mcsport.volley_fault_touch");
+                        return;
+                    }
+                }
+            }
+            volleyTouchSerial = serial;
+        }
+
+        // 3) Net contact: the ball overlapping the centre net below its top
+        //    edge is a fault by the last side to strike it.
+        if (Math.abs(dz) <= VOLLEY_NET_REACH && Math.abs(dx) <= halfW + 1
+                && ballY < fieldCenter.getY() + VOLLEY_NET_TOP) {
+            Team offender = lastVolleyTouch != Team.SPECTATOR
+                    ? lastVolleyTouch : serveTeam;
+            awardVolleyPoint(level, offender.opponent(),
+                    "message.mcsport.volley_fault_net");
+            return;
+        }
+
+        // 4) Landing: first ground contact ends the rally; the side the ball
+        //    touched down on loses the point (unless it landed out).
+        if (ball.consumeLanding()) {
+            volleyGroundTicks = 0;
+            awardAfterGround(level, ball, dx, dz, halfW, halfL);
+            return;
+        }
+        if (ball.onGround()) {
+            if (++volleyGroundTicks > VOLLEY_GROUND_FAULT_TICKS) {
+                // Safety net for a landing the transition check missed.
+                volleyGroundTicks = 0;
+                awardAfterGround(level, ball, dx, dz, halfW, halfL);
+                return;
+            }
+        } else {
+            volleyGroundTicks = 0;
+        }
+
+        // 5) Safety: a ball that escaped the stadium entirely (void drop).
+        if (ballY < fieldCenter.getY() - 12.0D) {
+            Team offender = lastVolleyTouch != Team.SPECTATOR
+                    ? lastVolleyTouch : serveTeam;
+            awardVolleyPoint(level, offender.opponent(),
+                    "message.mcsport.volley_fault_out");
+        }
+    }
+
+    /** Resolves a ground contact into either an out-ball or a side-out point. */
+    private void awardAfterGround(ServerLevel level, SoccerBallEntity ball,
+                                  double dx, double dz, int halfW, int halfL) {
+        if (Math.abs(dx) > halfW + 0.6D || Math.abs(dz) > halfL + 0.6D) {
+            // Out of bounds: point to the side that did NOT last touch it.
+            Team offender = lastVolleyTouch != Team.SPECTATOR
+                    ? lastVolleyTouch : serveTeam;
+            awardVolleyPoint(level, offender.opponent(),
+                    "message.mcsport.volley_fault_out");
+            return;
+        }
+        // Landing inside the court: the side it fell on loses the rally.
+        BlockPos redBaseline = getGoalPosition(Team.RED);
+        boolean onRedSide = redBaseline != null && fieldCenter != null
+                && dz * Integer.signum(redBaseline.getZ() - fieldCenter.getZ()) > 0.0D;
+        Team landingSide = onRedSide ? Team.RED : Team.BLUE;
+        awardVolleyPoint(level, landingSide.opponent(),
+                "message.mcsport.volley_point_win");
+    }
+
+    /**
+     * Awards a volleyball point: score, side-out rotation, squad reactions,
+     * then parks the ball at the new server's baseline.
+     */
+    private void awardVolleyPoint(ServerLevel level, Team winner, String reasonKey) {
+        if (state != MatchState.RUNNING || winner == Team.SPECTATOR) {
+            return;
+        }
+        boolean sideOut = winner != serveTeam;
+        if (winner == Team.RED) {
+            redScore++;
+        } else {
+            blueScore++;
+        }
+        if (sideOut) {
+            // The receiving side rotates one position before serving.
+            serveTeam = winner;
+            int teamSize = Math.max(1, settings.getTeamSize());
+            if (winner == Team.RED) {
+                serveRotationRed = (serveRotationRed + 1) % teamSize;
+            } else {
+                serveRotationBlue = (serveRotationBlue + 1) % teamSize;
+            }
+        }
+
+        lastVolleyTouch = Team.SPECTATOR;
+        volleyTouches = 0;
+        volleyGroundTicks = 0;
+        volleyServePending = true;
+
+        celebrateTeam(level, winner);
+        dejectTeam(level, winner.opponent());
+
+        SoccerBallEntity ball = findNearestBall(level);
+        if (ball != null) {
+            placeVolleyServe(level, ball);
+        }
+
+        level.playSound(null, fieldCenter, ModSounds.WHISTLE.get(),
+                net.minecraft.sounds.SoundSource.PLAYERS, 1.0F, 1.2F);
+        Component headline = Component.translatable(reasonKey,
+                Component.translatable(winner.translationKey()))
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD);
+        level.getServer().getPlayerList().broadcastSystemMessage(headline, false);
+        broadcast(level.getServer());
+        setDirty();
+    }
+
+    /** Parks the ball just inside the serving team's baseline, ready to strike. */
+    private void placeVolleyServe(ServerLevel level, SoccerBallEntity ball) {
+        if (fieldCenter == null) {
+            return;
+        }
+        BlockPos ownBaseline = getGoalPosition(serveTeam);
+        if (ownBaseline == null) {
+            ownBaseline = fieldCenter;
+        }
+        int inward = Integer.signum(fieldCenter.getZ() - ownBaseline.getZ());
+        if (inward == 0) {
+            inward = serveTeam == Team.RED ? 1 : -1;
+        }
+        Vec3 spot = new Vec3(fieldCenter.getX() + 0.5D,
+                fieldCenter.getY() + SoccerBallEntity.BALL_RADIUS,
+                ownBaseline.getZ() + inward * 1.0D);
+        ball.placeAt(spot);
+        volleyServePending = true;
+        volleyServeStartTick = level.getServer().getTickCount();
+        volleyGroundTicks = 0;
+        volleyTouchSerial = ball.getTouchSerial();
+        lastVolleyTouch = Team.SPECTATOR;
+        volleyTouches = 0;
+        setDirty();
+    }
+
+    /**
+     * The bot that must take the next serve: the serving side's player at the
+     * current rotation index. Falls back to the ordinary chaser when that slot
+     * is held by a real player or is not spawned.
+     */
+    public SoccerNpcEntity getVolleyServer(ServerLevel level) {
+        if (!volleyServePending || fieldCenter == null) {
+            return null;
+        }
+        int teamSize = Math.max(1, settings.getTeamSize());
+        int index = Math.floorMod(serveTeam == Team.RED ? serveRotationRed : serveRotationBlue,
+                teamSize);
+        AABB area = new AABB(fieldCenter).inflate(96.0D);
+        for (SoccerNpcEntity npc : level.getEntitiesOfClass(SoccerNpcEntity.class, area)) {
+            if (!npc.isReferee() && npc.getSportTeam() == serveTeam
+                    && npc.getSquadIndex() == index && npc.isAlive()) {
+                return npc;
+            }
+        }
+        return null;
+    }
+
+    /** Side the given team currently defends (respects the half-time swap). */
+    public boolean isOnTeamSide(Team team, double dz) {
+        BlockPos baseline = getGoalPosition(team);
+        if (baseline == null || fieldCenter == null) {
+            return false;
+        }
+        return dz * Integer.signum(baseline.getZ() - fieldCenter.getZ()) > 0.0D;
+    }
+
+    // ------------------------------------------------------------------
+    // Matchday squad reactions
+    // ------------------------------------------------------------------
+
+    /** Every outfield bot of {@code team} breaks into the goal celebration. */
+    private void celebrateTeam(ServerLevel level, Team team) {
+        if (fieldCenter == null || team == Team.SPECTATOR) {
+            return;
+        }
+        AABB area = new AABB(fieldCenter).inflate(96.0D);
+        for (SoccerNpcEntity npc : level.getEntitiesOfClass(SoccerNpcEntity.class, area)) {
+            if (!npc.isReferee() && npc.getSportTeam() == team) {
+                npc.getNavigation().stop();
+                npc.startCelebrate();
+            }
+        }
+    }
+
+    /** The conceding side drops into the dejected, head-down reaction. */
+    private void dejectTeam(ServerLevel level, Team team) {
+        if (fieldCenter == null || team == Team.SPECTATOR) {
+            return;
+        }
+        AABB area = new AABB(fieldCenter).inflate(96.0D);
+        for (SoccerNpcEntity npc : level.getEntitiesOfClass(SoccerNpcEntity.class, area)) {
+            if (!npc.isReferee() && npc.getSportTeam() == team) {
+                npc.startDejected();
+            }
+        }
+    }
+
     public void updateSettings(MatchSettings incoming) {
         // Never restructure a match that is already in progress.
         if (state == MatchState.RUNNING) {
             return;
         }
         settings.setSport(incoming.getSport());
+        // Volleyball has no goalkeeper: drop any stale keeper flags the moment
+        // the sport switches so HUD tags and bot slots stay consistent.
+        if (incoming.getSport() == BallType.VOLLEYBALL) {
+            keepers.clear();
+        }
         settings.setFieldSize(incoming.getFieldSize());
         settings.setTeamSize(incoming.getTeamSize());
         settings.setDifficulty(incoming.getDifficulty());
@@ -390,6 +814,44 @@ public class MatchManager extends SavedData {
         setDirty();
     }
 
+    /**
+     * Keeps one team mascot per side parked in front of the goal-end stands,
+     * bouncing for the crowd. Safe to call repeatedly: stale mascots from a
+     * previous build are removed first so rebuilds never stack duplicates.
+     */
+    public void ensureMascots(ServerLevel level) {
+        if (fieldCenter == null) {
+            return;
+        }
+        AABB searchArea = new AABB(fieldCenter).inflate(96.0D);
+        for (MascotEntity old : level.getEntitiesOfClass(MascotEntity.class, searchArea)) {
+            old.discard();
+        }
+        int halfL = settings.getFieldSize().getLength() / 2;
+        for (Team team : new Team[]{Team.RED, Team.BLUE}) {
+            BlockPos baseline = getGoalPosition(team);
+            if (baseline == null) {
+                continue;
+            }
+            int outward = Integer.signum(baseline.getZ() - fieldCenter.getZ());
+            double x = fieldCenter.getX() + 0.5D + (team == Team.RED ? -4.0D : 4.0D);
+            double z = baseline.getZ() + 0.5D + outward * 2.5D;
+            MascotEntity mascot = ModEntities.MASCOT.get().create(level);
+            if (mascot != null) {
+                // Face the pitch: yaw 0 looks south (+Z), 180 north (−Z).
+                mascot.moveTo(x, fieldCenter.getY(), z, team == Team.RED ? 0.0F : 180.0F, 0.0F);
+                mascot.setMascotTeam(team);
+                mascot.setCustomName(Component.translatable(
+                        team == Team.RED ? "entity.mcsport.mascot_red"
+                                : "entity.mcsport.mascot_blue"));
+                mascot.setCustomNameVisible(false);
+                mascot.setPersistenceRequired();
+                level.addFreshEntity(mascot);
+            }
+        }
+        setDirty();
+    }
+
     public void setTeam(UUID playerId, Team team) {
         teams.put(playerId, team);
         if (team == Team.SPECTATOR) {
@@ -417,9 +879,11 @@ public class MatchManager extends SavedData {
 
     /**
      * Records a goal. Goals only count while a match is running; free play outside
-     * a match still resets the ball but does not change the scoreboard.
+     * a match still resets the ball but does not change the scoreboard. The
+     * scoring squad breaks into the celebration while the conceding side
+     * drops into the dejected reaction.
      */
-    public boolean onGoal(Team scoring) {
+    public boolean onGoal(ServerLevel level, Team scoring) {
         if (state != MatchState.RUNNING || scoring == Team.SPECTATOR) {
             return false;
         }
@@ -429,6 +893,8 @@ public class MatchManager extends SavedData {
             blueScore++;
         }
         endFreeKick();
+        celebrateTeam(level, scoring);
+        dejectTeam(level, scoring.opponent());
         setDirty();
         return true;
     }
@@ -453,6 +919,11 @@ public class MatchManager extends SavedData {
             endFreeKick();
             ceremonyStarted = false;
             ceremonyTicks = 0;
+            // Fresh match: open with the teams walking out of the tunnel and
+            // a clean volleyball serve rotation.
+            walkoutPending = true;
+            walkoutTicks = 0;
+            resetVolleyState();
         }
         int configured = seconds > 0 ? seconds : settings.getHalfLengthSeconds();
         remainingSeconds = Math.max(MIN_DURATION, Math.min(MAX_DURATION, configured));
@@ -500,6 +971,9 @@ public class MatchManager extends SavedData {
         blueChaser = null;
         passRequestUntil.clear();
         endFreeKick();
+        walkoutPending = false;
+        walkoutTicks = 0;
+        resetVolleyState();
         foulCounts.clear();
         yellowCardCounts.clear();
         playerGoals.clear();
@@ -538,6 +1012,7 @@ public class MatchManager extends SavedData {
             return new PopulateResult(0, 0, 0, 0, false);
         }
         ensureKickoffBall(level);
+        ensureMascots(level);
         int target = settings.getTeamSize();
         int redReal = countRealPlayers(server, Team.RED);
         int blueReal = countRealPlayers(server, Team.BLUE);
@@ -596,7 +1071,9 @@ public class MatchManager extends SavedData {
         // real player already took the keeper slot, bots fill outfield only.
         boolean humanKeeper = level.getServer().getPlayerList().getPlayers().stream()
                 .anyMatch(p -> getTeam(p.getUUID()) == team && keepers.contains(p.getUUID()));
-        boolean useBotKeeper = settings.getTeamSize() >= 2 && !humanKeeper;
+        // Volleyball has no goalkeeper: every bot plays the rotating court roles.
+        boolean useBotKeeper = settings.getTeamSize() >= 2 && !humanKeeper
+                && settings.getSport() != BallType.VOLLEYBALL;
         int spawned = 0;
         for (int i = 0; i < count; i++) {
             boolean keeper = useBotKeeper && i == 0;
@@ -736,6 +1213,11 @@ public class MatchManager extends SavedData {
         if (favoured == Team.SPECTATOR || tackler == null) {
             return;
         }
+        // Football set pieces have no place in volleyball: contact there is
+        // governed by the net/touch rules instead of free kicks.
+        if (settings.getSport() == BallType.VOLLEYBALL) {
+            return;
+        }
         int now = level.getServer().getTickCount();
         if (now - lastFoulTick < FOUL_MIN_GAP_TICKS) {
             return;
@@ -749,6 +1231,11 @@ public class MatchManager extends SavedData {
             // Yellow tier satisfies value 1, a straight red satisfies both.
             ModCriteriaTriggers.CARD_SHOWN.trigger(player,
                     lastFoulCard == SoccerNpcEntity.CARD_RED ? 2 : 1);
+        }
+        // The offending bot reacts to the card with the slumped, head-down
+        // foul animation while the referee completes the scene.
+        if (tackler instanceof SoccerNpcEntity offender && lastFoulCard != SoccerNpcEntity.CARD_NONE) {
+            offender.startDejected();
         }
         beginFreeKick(level, favoured, pos);
         setDirty();
@@ -872,8 +1359,10 @@ public class MatchManager extends SavedData {
      */
     public boolean tryPlayerSlide(ServerLevel level, ServerPlayer player) {
         // Slides are a match action only: outside a running match the C key
-        // must not shove the player around or trigger foul logic.
-        if (fieldCenter == null || state != MatchState.RUNNING) {
+        // must not shove the player around or trigger foul logic. Volleyball
+        // has no slide tackle at all.
+        if (fieldCenter == null || state != MatchState.RUNNING
+                || settings.getSport() == BallType.VOLLEYBALL) {
             return false;
         }
         int now = player.server.getTickCount();
@@ -946,6 +1435,18 @@ public class MatchManager extends SavedData {
     public SoccerNpcEntity getChaser(ServerLevel level, Team team) {
         if (team != Team.RED && team != Team.BLUE) {
             return null;
+        }
+        // Volleyball serve: only the designated server may chase the parked
+        // ball; everyone else holds their court zone. The lock times out so a
+        // real player who never serves eventually hands it to a bot.
+        if (settings.getSport() == BallType.VOLLEYBALL && volleyServePending
+                && team == serveTeam
+                && level.getServer().getTickCount() - volleyServeStartTick
+                        < VOLLEY_SERVE_TIMEOUT_TICKS) {
+            SoccerNpcEntity server = getVolleyServer(level);
+            if (server != null) {
+                return server;
+            }
         }
         refreshChasers(level);
         UUID id = team == Team.RED ? redChaser : blueChaser;
@@ -1246,6 +1747,14 @@ public class MatchManager extends SavedData {
         tag.putInt("ConfiguredHalfSeconds", configuredHalfSeconds);
         tag.putString("PartyEvent", partyEvent.name());
         tag.putInt("PartyTicks", partyTicks);
+        // Volleyball rally/serve bookkeeping and the pre-match walkout survive
+        // a reload so a saved mid-match world resumes exactly where it stopped.
+        tag.putString("ServeTeam", serveTeam.name());
+        tag.putInt("ServeRotRed", serveRotationRed);
+        tag.putInt("ServeRotBlue", serveRotationBlue);
+        tag.putBoolean("VolleyServePending", volleyServePending);
+        tag.putInt("WalkoutTicks", walkoutTicks);
+        tag.putBoolean("WalkoutPending", walkoutPending);
         if (fieldCenter != null) {
             tag.putLong("FieldCenter", fieldCenter.asLong());
         }
@@ -1307,6 +1816,17 @@ public class MatchManager extends SavedData {
         }
         if (tag.contains("FieldCenter")) {
             manager.fieldCenter = BlockPos.of(tag.getLong("FieldCenter"));
+        }
+        if (tag.contains("ServeTeam")) {
+            manager.serveTeam = parseEnum(tag.getString("ServeTeam"), Team.class, Team.RED);
+            manager.serveRotationRed = Math.max(0, tag.getInt("ServeRotRed"));
+            manager.serveRotationBlue = Math.max(0, tag.getInt("ServeRotBlue"));
+            manager.volleyServePending = tag.getBoolean("VolleyServePending");
+            // The original park tick is unknown after a reload: treat the
+            // designated-server lock as already expired so bots take over.
+            manager.volleyServeStartTick = Integer.MIN_VALUE / 2;
+            manager.walkoutTicks = Math.max(0, tag.getInt("WalkoutTicks"));
+            manager.walkoutPending = tag.getBoolean("WalkoutPending");
         }
         if (tag.contains("Settings")) {
             readSettings(manager.settings, tag.getCompound("Settings"));

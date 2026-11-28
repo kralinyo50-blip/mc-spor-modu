@@ -6,6 +6,7 @@ Generates every PNG asset used by the mod with deterministic pixel art so the
 whole resource pack shares one consistent vanilla-Minecraft-style art direction.
 Re-run with:  python3 tools/generate_textures.py
 """
+import math
 import os
 import random
 
@@ -230,6 +231,173 @@ def entity_basketball():
     save(img, "entity/basketball_ball.png")
 
 
+def item_volleyball():
+    """16x16 white volleyball with the classic curved panel seams."""
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    px = img.load()
+    mask = ball_mask().load()
+    for x in range(16):
+        for y in range(16):
+            if mask[x, y]:
+                px[x, y] = noise((240, 240, 238), 4) + (255,)
+    seam = (44, 48, 66, 255)
+    # Three sweeping arcs: two vertical curves and one horizontal curve,
+    # the signature eight-panel volleyball seam read at 16x16.
+    for y in range(16):
+        for cx in (4, 11):
+            x = int(cx + 2.2 * math.sin((y - 1.5) / 3.4))
+            if 0 <= x < 16 and mask[x, y]:
+                px[x, y] = seam
+    for x in range(16):
+        y = int(8 + 2.4 * math.sin((x - 1.0) / 3.6))
+        if 0 <= y < 16 and mask[x, y]:
+            px[x, y] = seam
+    # Dark outline around the circle.
+    for x in range(16):
+        for y in range(16):
+            if not mask[x, y]:
+                continue
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < 16 and 0 <= ny < 16 and not mask[nx, ny]:
+                    px[x, y] = (96, 98, 110, 255)
+    save(img, "item/volleyball.png")
+
+
+def entity_volleyball():
+    """64x32 white texture with repeating curved seams for the sphere model."""
+    img = Image.new("RGB", (64, 32))
+    px = img.load()
+    for x in range(64):
+        for y in range(32):
+            px[x, y] = noise((240, 240, 238), 4)
+    seam = (44, 48, 66)
+    # Vertical panel seams wave across each quarter of the wrap.
+    for base in (2, 18, 34, 50):
+        for y in range(32):
+            x = (base + int(2.5 * math.sin(y / 4.5))) % 64
+            px[x, y] = seam
+            px[(x + 1) % 64, y] = seam
+    # Two horizontal seams with a gentle wave.
+    for x in range(64):
+        for centre in (10, 22):
+            y = centre + int(1.6 * math.sin(x / 6.0))
+            px[x, y] = seam
+    save(img, "entity/volleyball_ball.png")
+
+
+def volleyball_net_texture():
+    """16x16 solid net mesh with a white tape band along the top edge."""
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    px = img.load()
+    string = (236, 238, 240, 255)
+    border = (214, 218, 222, 255)
+    for i in range(16):
+        for j in range(16):
+            if i % 4 == 0 or j % 4 == 0:
+                px[i, j] = string
+            if i in (0, 15) or j in (0, 15):
+                px[i, j] = border
+    # Knots at the mesh intersections.
+    for i in range(0, 16, 4):
+        for j in range(0, 16, 4):
+            px[i, j] = (250, 250, 252, 255)
+    # Top tape band so stacked blocks read as one continuous net.
+    for i in range(16):
+        px[i, 0] = (250, 250, 252, 255)
+        px[i, 1] = (244, 245, 247, 255)
+    save(img, "block/volleyball_net.png")
+
+
+def mascot(name, kit, accent):
+    """64x64 player-format team mascot skin: full-body suit with a friendly face."""
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    px = img.load()
+
+    def region(x0, y0, w, h, color, var=5):
+        for x in range(x0, x0 + w):
+            for y in range(y0, y0 + h):
+                px[x, y] = noise(color, var) + (255,)
+
+    dark_kit = tuple(max(0, c - 42) for c in kit)
+    white = (244, 244, 242)
+    black = (26, 26, 30)
+
+    # ---- Head (suit hood) ----
+    region(8, 0, 8, 8, kit)        # top
+    region(16, 0, 8, 8, dark_kit)  # bottom
+    region(0, 8, 8, 8, kit)        # right
+    region(16, 8, 8, 8, kit)       # left
+    region(24, 8, 8, 8, dark_kit)  # back
+    # Front face: kit base, big eyes, white muzzle and a button nose.
+    region(8, 8, 8, 8, kit)
+    for x, y in ((9, 10), (10, 10), (9, 11), (10, 11),
+                 (13, 10), (14, 10), (13, 11), (14, 11)):
+        px[x, y] = white + (255,)
+    for x, y in ((10, 11), (13, 11)):
+        px[x, y] = black + (255,)
+    for x in range(9, 15):
+        for y in range(13, 16):
+            px[x, y] = white + (255,)
+    for x, y in ((11, 13), (12, 13)):
+        px[x, y] = black + (255,)
+    px[11, 14] = black + (255,)
+    px[12, 14] = black + (255,)
+
+    # ---- Body: jersey with an accent stripe ----
+    region(20, 0, 8, 4, kit)       # top
+    region(28, 0, 8, 4, dark_kit)  # bottom
+    region(16, 4, 4, 12, dark_kit) # right
+    region(28, 4, 4, 12, dark_kit) # left
+    region(32, 4, 8, 12, dark_kit) # back
+    region(20, 4, 8, 12, kit)      # front
+    for y in range(4, 16):
+        px[23, y] = accent + (255,)
+        px[24, y] = accent + (255,)
+
+    # ---- Right arm (legacy layer) ----
+    region(44, 16, 4, 4, kit)
+    region(48, 16, 4, 4, dark_kit)
+    region(40, 20, 4, 12, kit)
+    region(48, 20, 4, 12, dark_kit)
+    region(52, 20, 4, 12, dark_kit)
+    for y in range(29, 32):
+        for x in range(40, 56):
+            px[x, y] = white + (255,)
+
+    # ---- Right leg (legacy layer) ----
+    region(4, 16, 4, 4, kit)
+    region(8, 16, 4, 4, dark_kit)
+    region(0, 20, 4, 12, kit)
+    region(8, 20, 4, 12, dark_kit)
+    region(12, 20, 4, 12, dark_kit)
+    for y in range(29, 32):
+        for x in range(0, 16):
+            px[x, y] = white + (255,)
+
+    # ---- Left arm (64x64 layer) ----
+    region(36, 48, 4, 4, kit)
+    region(40, 48, 4, 4, dark_kit)
+    region(32, 52, 4, 12, kit)
+    region(40, 52, 4, 12, dark_kit)
+    region(44, 52, 4, 12, dark_kit)
+    for y in range(61, 64):
+        for x in range(32, 48):
+            px[x, y] = white + (255,)
+
+    # ---- Left leg (64x64 layer) ----
+    region(20, 48, 4, 4, kit)
+    region(24, 48, 4, 4, dark_kit)
+    region(16, 52, 4, 12, kit)
+    region(24, 52, 4, 12, dark_kit)
+    region(28, 52, 4, 12, dark_kit)
+    for y in range(61, 64):
+        for x in range(16, 32):
+            px[x, y] = white + (255,)
+
+    save(img, f"entity/mascot_{name}.png")
+
+
 def artificial_turf_dark():
     img = Image.new("RGB", (16, 16))
     px = img.load()
@@ -427,6 +595,11 @@ def main():
     entity_soccer_ball()
     item_basketball()
     entity_basketball()
+    item_volleyball()
+    entity_volleyball()
+    volleyball_net_texture()
+    mascot("red", (190, 42, 42), (244, 244, 242))
+    mascot("blue", (46, 88, 208), (244, 244, 242))
     card((228, 196, 36), "yellow_card")
     card((208, 40, 40), "red_card")
     block_seats()

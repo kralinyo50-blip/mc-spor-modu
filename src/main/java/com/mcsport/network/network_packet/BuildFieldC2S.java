@@ -49,6 +49,7 @@ public class BuildFieldC2S {
             FieldBuilder.FieldBuildResult result = FieldBuilder.build(level, center, size, sport,
                     manager.getSettings().getHomeClub(), manager.getSettings().getAwayClub());
             manager.onFieldBuilt(center, size);
+            manager.ensureMascots(level);
             manager.broadcast(player.server);
             player.sendSystemMessage(Component.translatable(
                     "message.mcsport.field_built",
