@@ -538,7 +538,12 @@ public class MatchManager extends SavedData {
         //    it with real intent (a walking nudge must not start the rally).
         if (volleyServePending) {
             boolean putInPlay = ballY > restY + 0.25D
-                    || ball.getDeltaMovement().horizontalDistanceSqr() > 0.0625D;
+                    || ball.getDeltaMovement().horizontalDistanceSqr() > 0.0625D
+                    // A fresh strike lifts the ball before it has climbed, so a
+                    // slow, close-range bump (small horizontal speed) still
+                    // counts as putting the ball in play instead of being
+                    // wiped by the parked-ball branch below.
+                    || ball.getDeltaMovement().y > 0.15D;
             if (putInPlay) {
                 volleyServePending = false;
                 volleyGroundTicks = 0;
