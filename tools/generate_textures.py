@@ -345,22 +345,27 @@ def mascot(name, kit, accent):
     px[12, 14] = black + (255,)
 
     # ---- Body: jersey with an accent stripe ----
-    region(20, 0, 8, 4, kit)       # top
-    region(28, 0, 8, 4, dark_kit)  # bottom
-    region(16, 4, 4, 12, dark_kit) # right
-    region(28, 4, 4, 12, dark_kit) # left
-    region(32, 4, 8, 12, dark_kit) # back
-    region(20, 4, 8, 12, kit)      # front
-    for y in range(4, 16):
+    # Vanilla PlayerModel torso is texOffs(16,16): the six faces live in the
+    # (16..39, 16..31) block. Painting them anywhere else leaves the real
+    # torso at alpha 0 (invisible: grass shows through the mascot) and smears
+    # kit colour over the head faces that share the old coordinates.
+    region(24, 16, 8, 4, kit)       # top
+    region(32, 16, 8, 4, dark_kit)  # bottom
+    region(16, 20, 4, 12, dark_kit) # right
+    region(28, 20, 4, 12, dark_kit) # left
+    region(32, 20, 8, 12, dark_kit) # back
+    region(20, 20, 8, 12, kit)      # front
+    for y in range(20, 32):
         px[23, y] = accent + (255,)
         px[24, y] = accent + (255,)
 
     # ---- Right arm (legacy layer) ----
     region(44, 16, 4, 4, kit)
     region(48, 16, 4, 4, dark_kit)
-    region(40, 20, 4, 12, kit)
-    region(48, 20, 4, 12, dark_kit)
-    region(52, 20, 4, 12, dark_kit)
+    region(40, 20, 4, 12, kit)      # right
+    region(44, 20, 4, 12, kit)      # front
+    region(48, 20, 4, 12, dark_kit) # left
+    region(52, 20, 4, 12, dark_kit) # back
     for y in range(29, 32):
         for x in range(40, 56):
             px[x, y] = white + (255,)
@@ -368,9 +373,10 @@ def mascot(name, kit, accent):
     # ---- Right leg (legacy layer) ----
     region(4, 16, 4, 4, kit)
     region(8, 16, 4, 4, dark_kit)
-    region(0, 20, 4, 12, kit)
-    region(8, 20, 4, 12, dark_kit)
-    region(12, 20, 4, 12, dark_kit)
+    region(0, 20, 4, 12, kit)       # right
+    region(4, 20, 4, 12, kit)       # front
+    region(8, 20, 4, 12, dark_kit)  # left
+    region(12, 20, 4, 12, dark_kit) # back
     for y in range(29, 32):
         for x in range(0, 16):
             px[x, y] = white + (255,)
@@ -378,9 +384,10 @@ def mascot(name, kit, accent):
     # ---- Left arm (64x64 layer) ----
     region(36, 48, 4, 4, kit)
     region(40, 48, 4, 4, dark_kit)
-    region(32, 52, 4, 12, kit)
-    region(40, 52, 4, 12, dark_kit)
-    region(44, 52, 4, 12, dark_kit)
+    region(32, 52, 4, 12, kit)      # right
+    region(36, 52, 4, 12, kit)      # front
+    region(40, 52, 4, 12, dark_kit) # left
+    region(44, 52, 4, 12, dark_kit) # back
     for y in range(61, 64):
         for x in range(32, 48):
             px[x, y] = white + (255,)
@@ -388,9 +395,10 @@ def mascot(name, kit, accent):
     # ---- Left leg (64x64 layer) ----
     region(20, 48, 4, 4, kit)
     region(24, 48, 4, 4, dark_kit)
-    region(16, 52, 4, 12, kit)
-    region(24, 52, 4, 12, dark_kit)
-    region(28, 52, 4, 12, dark_kit)
+    region(16, 52, 4, 12, kit)      # right
+    region(20, 52, 4, 12, kit)      # front
+    region(24, 52, 4, 12, dark_kit) # left
+    region(28, 52, 4, 12, dark_kit) # back
     for y in range(61, 64):
         for x in range(16, 32):
             px[x, y] = white + (255,)

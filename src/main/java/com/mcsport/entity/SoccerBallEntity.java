@@ -376,7 +376,8 @@ public class SoccerBallEntity extends Entity {
         }
         if (getBallType() == BallType.VOLLEYBALL) {
             // A volleyball is struck up and over the net: aim along the player's
-            // horizontal facing and always lob it high so it clears the barrier.
+            // horizontal facing. Power trades height for pace — a soft tap lobs
+            // high and lands short, a full swing drives a flatter, deeper ball.
             Vec3 look = player.getLookAngle();
             Vec3 flat = new Vec3(look.x, 0.0D, look.z);
             if (flat.lengthSqr() < 1.0E-6D) {
@@ -384,7 +385,10 @@ public class SoccerBallEntity extends Entity {
                         Math.cos(Math.toRadians(player.getYRot())));
             }
             flat = flat.normalize();
-            setDeltaMovement(flat.x * 0.85D, 0.6D, flat.z * 0.85D);
+            double swing = Mth.clamp(power, 0.1F, 1.5F);
+            double lift = 0.46D + swing * 0.06D;
+            double speed = 0.10D + swing * 0.24D;
+            setDeltaMovement(flat.x * speed, lift, flat.z * speed);
             visualYaw = player.getYRot();
             spin = 0.0F;
             lastPlayerKicker = player.getUUID();
@@ -525,13 +529,19 @@ public class SoccerBallEntity extends Entity {
         if (kickCooldown > 0 || !isAlive() || carrier != null) {
             return;
         }
-        Vec3 flat = new Vec3(target.x - position().x, 0.0D, target.z - position().z);
-        if (flat.lengthSqr() < 1.0E-6D) {
+        Vec3 offset = new Vec3(target.x - position().x, 0.0D, target.z - position().z);
+        if (offset.lengthSqr() < 1.0E-6D) {
             return;
         }
-        flat = flat.normalize();
-        double speed = 0.85D;
-        setDeltaMovement(flat.x * speed, 0.6D, flat.z * speed);
+        double dist = offset.length();
+        Vec3 flat = offset.normalize();
+        // True parabola: flight time scales with distance so the apex always
+        // clears the 2-block net (needs the ball centre ~2.03 above rest) and
+        // the ball lands on the target depth instead of sailing out.
+        double flight = Mth.clamp(dist * 2.8D, 32.0D, 38.0D);
+        double lift = 0.014D * flight + 0.04D;
+        double speed = dist / flight;
+        setDeltaMovement(flat.x * speed, lift, flat.z * speed);
         visualYaw = mob.getYRot();
         spin = 0.0F;
         lastPlayerKicker = mob instanceof Player player ? player.getUUID() : null;
@@ -607,6 +617,12 @@ public class SoccerBallEntity extends Entity {
     private void moveControlled() {
         Vec3 movement = getDeltaMovement();
         AABB box = getBoundingBox();
+        // Vertical displacement for this tick. The floor/ceiling branches below
+        // zero it because their snap to the surface already represents the
+        // movement; in free flight it is what actually carries the ball up and
+        // down (the server used to skip it, so launches only existed on the
+        // client and every ball slid along the ground).
+        double dy = movement.y;
 
         // Vertical collision: floor and ceiling. Filters are containment-safe:
         // a shape is considered even when the ball is already partly inside it,
@@ -614,8 +630,12 @@ public class SoccerBallEntity extends Entity {
         if (movement.y <= 0.0D) {
             final AABB current = box;
             AABB swept = current.expandTowards(0.0D, movement.y, 0.0D);
+            // Rest on the highest surface the ball is entering (shape top, not
+            // block base): a line carpet then becomes a floor the ball sits ON
+            // instead of a shape the ball is wedged inside, which used to make
+            // every ball on a marking shake itself to death.
             double floor = collisionStream(swept)
-                    .map(shape -> shape.bounds().minY).filter(y -> y <= current.maxY)
+                    .map(shape -> shape.bounds().maxY).filter(y -> y <= current.maxY)
                     .max(Double::compare).orElse(Double.NEGATIVE_INFINITY);
             if (floor != Double.NEGATIVE_INFINITY) {
                 setPos(getX(), floor + effectiveRadius(), getZ());
@@ -627,6 +647,7 @@ public class SoccerBallEntity extends Entity {
                     setDeltaMovement(getDeltaMovement().x, 0.0D, getDeltaMovement().z);
                 }
                 this.setOnGround(true);
+                dy = 0.0D;
                 movement = getDeltaMovement();
                 box = getBoundingBox();
             } else {
@@ -635,21 +656,35 @@ public class SoccerBallEntity extends Entity {
         } else {
             final AABB current = box;
             AABB swept = current.expandTowards(0.0D, movement.y, 0.0D);
+            // Only shapes that START above the ball's underside count as a
+            // ceiling. Ground blocks, line carpets and anything sitting at
+            // floor level are what the ball rests on, not what it flies into;
+            // treating them as a roof inverted the launch velocity and pinned
+            // every strike to the turf.
             double ceiling = collisionStream(swept)
-                    .map(shape -> shape.bounds().maxY).filter(y -> y >= current.minY)
+                    .map(shape -> shape.bounds())
+                    .filter(bounds -> bounds.minY > current.minY)
+                    .map(bounds -> bounds.maxY)
                     .min(Double::compare).orElse(Double.POSITIVE_INFINITY);
             if (ceiling != Double.POSITIVE_INFINITY) {
                 setPos(getX(), ceiling - effectiveRadius(), getZ());
                 setDeltaMovement(getDeltaMovement().x,
                         -movement.y * getBallType().getBounceDamping(), getDeltaMovement().z);
+                dy = 0.0D;
                 movement = getDeltaMovement();
                 box = getBoundingBox();
+            } else if (getBallType() == BallType.VOLLEYBALL) {
+                // Volleyball arcs must keep their horizontal speed: ground
+                // drag only applies while the ball is actually touching the
+                // floor. Football keeps its ground-hugging feel (drag stays
+                // on through the rise, exactly as before).
+                this.setOnGround(false);
             }
         }
 
         // Horizontal collision: walls (and goal posts behave like walls here).
         double[] horizontal = resolveHorizontal(box, movement);
-        setPos(getX() + horizontal[0], getY(), getZ() + horizontal[1]);
+        setPos(getX() + horizontal[0], getY() + dy, getZ() + horizontal[1]);
 
         // Last-resort escape: if the ball is still embedded in a solid block
         // (e.g. spawned inside terrain), lift it up until the box is clear.
