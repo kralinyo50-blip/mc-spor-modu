@@ -69,7 +69,7 @@ public class GoalBlockEntity extends BlockEntity {
         Team scoringTeam = defendingTeam.opponent();
 
         MatchManager manager = MatchManager.get(serverLevel);
-        boolean counted = manager.onGoal(scoringTeam);
+        boolean counted = manager.onGoal(serverLevel, scoringTeam);
         // Credit the real striker, but only when they actually play for the
         // scoring side; bot touches clear the attribution on the ball.
         UUID kickerId = ball.getLastPlayerKicker();

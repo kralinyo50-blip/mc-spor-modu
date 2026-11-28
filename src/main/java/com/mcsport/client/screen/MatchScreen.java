@@ -370,10 +370,18 @@ public class MatchScreen extends Screen {
         keeperBlueButton.setMessage(joinLabel("gui.mcsport.keeper_blue", Team.BLUE, true));
         leaveButton.setMessage(joinLabel("gui.mcsport.leave_team", Team.SPECTATOR, false));
 
+        // Volleyball has no goalkeeper: hide the keeper slots entirely so the
+        // row is never confusing or dead-looking.
+        boolean volleyball = draft.getSport() == BallType.VOLLEYBALL;
+        keeperRedButton.visible = !volleyball;
+        keeperBlueButton.visible = !volleyball;
+
         // The server rejects setup edits while a match is running; show that
         // visibly instead of letting buttons silently revert on the next tick.
         boolean locked = data.getState() == MatchState.RUNNING;
         sportButton.active = !locked;
+        keeperRedButton.active = !locked && !volleyball;
+        keeperBlueButton.active = !locked && !volleyball;
         sizeButton.active = !locked;
         teamSizeButton.active = !locked;
         difficultyButton.active = !locked;

@@ -24,6 +24,9 @@ public class ModItems {
     public static final RegistryObject<Item> BASKETBALL = ITEMS.register("basketball",
             () -> new SportsBallItem(new Item.Properties().stacksTo(16), BallType.BASKETBALL));
 
+    public static final RegistryObject<Item> VOLLEYBALL = ITEMS.register("volleyball",
+            () -> new SportsBallItem(new Item.Properties().stacksTo(16), BallType.VOLLEYBALL));
+
     public static final RegistryObject<Item> WHISTLE = ITEMS.register("whistle",
             () -> new WhistleItem(new Item.Properties().stacksTo(1)));
 
@@ -75,6 +78,9 @@ public class ModItems {
 
     public static final RegistryObject<Item> AD_BOARD_ITEM =
             registerBlockItem("ad_board", ModBlocks.AD_BOARD);
+
+    public static final RegistryObject<Item> VOLLEYBALL_NET_ITEM =
+            registerBlockItem("volleyball_net", ModBlocks.VOLLEYBALL_NET);
 
     private static RegistryObject<Item> registerBlockItem(String name, RegistryObject<Block> block) {
         return ITEMS.register(name, () -> new BlockItem(block.get(), new Item.Properties()));

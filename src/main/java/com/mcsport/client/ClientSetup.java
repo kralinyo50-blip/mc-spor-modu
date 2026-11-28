@@ -2,6 +2,7 @@ package com.mcsport.client;
 
 import com.mcsport.McSport;
 import com.mcsport.client.renderer.AdBoardRenderer;
+import com.mcsport.client.renderer.MascotRenderer;
 import com.mcsport.client.renderer.ScoreboardRenderer;
 import com.mcsport.client.renderer.SeatRenderer;
 import com.mcsport.client.renderer.SoccerBallRenderer;
@@ -31,6 +32,7 @@ public class ClientSetup {
         event.registerEntityRenderer(ModEntities.SOCCER_BALL.get(), SoccerBallRenderer::new);
         event.registerEntityRenderer(ModEntities.SEAT.get(), SeatRenderer::new);
         event.registerEntityRenderer(ModEntities.SOCCER_NPC.get(), SoccerNpcRenderer::new);
+        event.registerEntityRenderer(ModEntities.MASCOT.get(), MascotRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.SCOREBOARD.get(),
                 ScoreboardRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.AD_BOARD.get(),
@@ -58,6 +60,7 @@ public class ClientSetup {
             ItemBlockRenderTypes.setRenderLayer(ModBlocks.BLUE_GOAL.get(), RenderType.cutout());
             ItemBlockRenderTypes.setRenderLayer(ModBlocks.FIELD_LINE.get(), RenderType.cutout());
             ItemBlockRenderTypes.setRenderLayer(ModBlocks.GOAL_NET.get(), RenderType.cutout());
+            ItemBlockRenderTypes.setRenderLayer(ModBlocks.VOLLEYBALL_NET.get(), RenderType.cutout());
             ItemBlockRenderTypes.setRenderLayer(ModBlocks.RED_SEAT.get(), RenderType.cutout());
             ItemBlockRenderTypes.setRenderLayer(ModBlocks.BLUE_SEAT.get(), RenderType.cutout());
         });

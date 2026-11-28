@@ -1,6 +1,7 @@
 package com.mcsport.registry;
 
 import com.mcsport.McSport;
+import com.mcsport.entity.MascotEntity;
 import com.mcsport.entity.SeatEntity;
 import com.mcsport.entity.SoccerBallEntity;
 import com.mcsport.entity.SoccerNpcEntity;
@@ -39,6 +40,14 @@ public class ModEntities {
                             .clientTrackingRange(64)
                             .updateInterval(3)
                             .build("soccer_npc"));
+
+    public static final RegistryObject<EntityType<MascotEntity>> MASCOT =
+            ENTITIES.register("mascot",
+                    () -> EntityType.Builder.<MascotEntity>of(MascotEntity::new, MobCategory.MISC)
+                            .sized(0.6F, 1.8F)
+                            .clientTrackingRange(48)
+                            .updateInterval(3)
+                            .build("mascot"));
 
     private ModEntities() {
     }

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "mcsport:block/volleyball_net",
+    "particle": "mcsport:block/volleyball_net"
+  }
+}

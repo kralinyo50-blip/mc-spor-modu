@@ -21,6 +21,7 @@ public class ModCreativeTabs {
                         // Balls and referee gear.
                         output.accept(ModItems.SOCCER_BALL.get());
                         output.accept(ModItems.BASKETBALL.get());
+                        output.accept(ModItems.VOLLEYBALL.get());
                         output.accept(ModItems.WHISTLE.get());
                         output.accept(ModItems.YELLOW_CARD.get());
                         output.accept(ModItems.RED_CARD.get());
@@ -46,6 +47,7 @@ public class ModCreativeTabs {
                         output.accept(ModBlocks.STADIUM_LAMP.get());
                         output.accept(ModBlocks.TROPHY_BLOCK.get());
                         output.accept(ModBlocks.AD_BOARD.get());
+                        output.accept(ModBlocks.VOLLEYBALL_NET.get());
                     })
                     .build());
 

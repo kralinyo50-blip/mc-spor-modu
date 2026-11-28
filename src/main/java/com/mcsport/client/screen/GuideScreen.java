@@ -41,6 +41,8 @@ public class GuideScreen extends Screen {
                     new ResourceLocation(McSport.MOD_ID, "textures/gui/guide/guide_stadium.png")),
             new Page("guide.mcsport.p10.title", "guide.mcsport.p10.body",
                     new ResourceLocation(McSport.MOD_ID, "textures/gui/guide/guide_referee.png")),
+            new Page("guide.mcsport.p11.title", "guide.mcsport.p11.body",
+                    new ResourceLocation(McSport.MOD_ID, "textures/gui/guide/guide_items.png")),
     };
 
     private int pageIndex;

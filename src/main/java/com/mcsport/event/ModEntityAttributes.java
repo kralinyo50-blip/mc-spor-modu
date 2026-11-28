@@ -1,6 +1,7 @@
 package com.mcsport.event;
 
 import com.mcsport.McSport;
+import com.mcsport.entity.MascotEntity;
 import com.mcsport.entity.SoccerNpcEntity;
 import com.mcsport.registry.ModEntities;
 import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
@@ -20,5 +21,6 @@ public final class ModEntityAttributes {
     @SubscribeEvent
     public static void onAttributeCreation(EntityAttributeCreationEvent event) {
         event.put(ModEntities.SOCCER_NPC.get(), SoccerNpcEntity.createAttributes().build());
+        event.put(ModEntities.MASCOT.get(), MascotEntity.createAttributes().build());
     }
 }

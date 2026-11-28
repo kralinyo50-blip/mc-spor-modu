@@ -6,6 +6,7 @@ import com.mcsport.match.BallType;
 import com.mcsport.match.FieldSize;
 import com.mcsport.match.Formation;
 import com.mcsport.match.FormationLayout;
+import com.mcsport.match.MatchDifficulty;
 import com.mcsport.match.MatchManager;
 import com.mcsport.match.MatchSettings;
 import com.mcsport.match.MatchState;
@@ -184,6 +185,19 @@ public class NpcPlayGoal extends Goal {
             return;
         }
 
+        // Pre-match walkout: march from the tunnel to the formation spot at a
+        // strolling pace; no ball logic runs until the squads are in place.
+        if (manager.isWalkoutActive()) {
+            MatchSettings walkSettings = manager.getSettings();
+            Vec3 march = FormationLayout.homePosition(center, walkSettings.getFieldSize(),
+                    npc.getSportTeam() == Team.RED ? walkSettings.getHomeFormation()
+                            : walkSettings.getAwayFormation(),
+                    npc.getSportTeam(), npc.getSquadIndex(), walkSettings.getTeamSize(),
+                    npc.isKeeper(), manager.isSidesSwapped());
+            moveToward(march, 0.85D);
+            return;
+        }
+
         boolean freeKick = manager.isFreeKickActive()
                 && manager.getSettings().getSport() == BallType.SOCCER;
         if (wasFreeKick && !freeKick) {
@@ -215,6 +229,8 @@ public class NpcPlayGoal extends Goal {
         MatchSettings settings = manager.getSettings();
         if (settings.getSport() == BallType.BASKETBALL) {
             tickBasketball(serverLevel, manager, settings, center, ownGoal, attackGoal);
+        } else if (settings.getSport() == BallType.VOLLEYBALL) {
+            tickVolleyball(serverLevel, manager, settings, center, ownGoal, attackGoal);
         } else {
             tickFootball(serverLevel, manager, settings, center, ownGoal, attackGoal);
         }
@@ -327,6 +343,18 @@ public class NpcPlayGoal extends Goal {
     /** Ball is at the presser's feet: one of shot, pass, clearance or dribble. */
     private void decideWithBall(ServerLevel level, MatchManager manager, BlockPos attackGoal,
                                 DifficultyProfile profile) {
+        // EASY bots occasionally mishit: a weak, badly aimed touch that gifts
+        // the opponent a loose ball, making the difficulty spread feel real.
+        if (manager.getSettings().getDifficulty() == MatchDifficulty.EASY
+                && kickCooldown == 0 && level.random.nextFloat() < 0.14F) {
+            Vec3 fluff = new Vec3(level.random.nextDouble() - 0.5D, 0.1D,
+                    level.random.nextDouble() - 0.5D);
+            ball.kickFromMob(npc, fluff, 0.45D, 0.15D);
+            kickCooldown = KICK_LOCK_TICKS;
+            dribbleHoldTicks = 0;
+            return;
+        }
+
         LivingEntity pressure = nearestOpponentWithin(level, manager,
                 ball.position(), profile.pressureRadius());
         double goalDistanceSqr = horizontalDistanceSqr(ball.position(), attackGoal);
@@ -962,6 +990,148 @@ public class NpcPlayGoal extends Goal {
             level.sendParticles(ParticleTypes.CRIT, npc.getX(), npc.getY() + 1.0D, npc.getZ(),
                     6, 0.25D, 0.2D, 0.25D, 0.0D);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Volleyball
+    // ------------------------------------------------------------------
+
+    private static final double VOLLEY_STRIKE_REACH_SQR = 2.9D;
+    private static final int VOLLEY_STRIKE_COOLDOWN = 14;
+
+    /**
+     * Volleyball brain: the designated server puts the ball in play, the
+     * manager's chaser tracks the rally and everyone else holds a zonal court
+     * position. Strikes always aim over the net into the opponent half with
+     * difficulty-scaled precision, so EASY rallies break down and HARD bots
+     * find the corners.
+     */
+    private void tickVolleyball(ServerLevel level, MatchManager manager, MatchSettings settings,
+                                BlockPos center, BlockPos ownGoal, BlockPos attackGoal) {
+        int halfW = settings.getFieldSize().getWidth() / 2;
+        int halfL = settings.getFieldSize().getLength() / 2;
+        int teamSize = Math.max(1, settings.getTeamSize());
+        // Direction from the net toward this bot's own baseline.
+        int inward = Integer.signum(ownGoal.getZ() - center.getZ());
+        if (inward == 0) {
+            inward = npc.getSportTeam() == Team.RED ? -1 : 1;
+        }
+        Vec3 zone = volleyZone(center, halfW, halfL, inward, teamSize, npc.getSquadIndex());
+
+        // 1) Serve phase: only the designated server may touch the parked ball.
+        //    If that slot belongs to a real player the bots wait out the lock;
+        //    once it expires the chaser takes the serve so play never stalls.
+        if (manager.isVolleyServePending()) {
+            SoccerNpcEntity designated = manager.getVolleyServer(level);
+            boolean takeServe = designated == npc
+                    || (designated == null && cachedChaser
+                            && npc.getSportTeam() == manager.getVolleyServeTeam()
+                            && !manager.isVolleyServeLockActive(level));
+            if (takeServe && ball != null) {
+                moveToward(ball.position(), 1.15D);
+                if (kickCooldown == 0 && npc.distanceToSqr(ball) < KICK_DISTANCE_SQR) {
+                    ball.volleyStrike(npc, volleyTarget(level, settings, center,
+                            halfW, halfL, -inward, true));
+                    kickCooldown = VOLLEY_STRIKE_COOLDOWN;
+                    npc.startKickWindup();
+                }
+            } else {
+                moveToward(zone, 1.0D);
+            }
+            return;
+        }
+
+        // 2) Rally: the chaser tracks the ball; everyone else holds zone
+        //    unless the ball drops right on top of them (emergency bump).
+        if (ball == null) {
+            moveToward(zone, 1.05D);
+            return;
+        }
+
+        // Never reach across the net: wait on your own side for the ball.
+        if (!manager.isOnTeamSide(npc.getSportTeam(), ball.getZ() - center.getZ())) {
+            moveToward(zone, 1.1D);
+            return;
+        }
+
+        double reachSqr = npc.distanceToSqr(ball);
+        if (reachSqr > VOLLEY_STRIKE_REACH_SQR) {
+            if (cachedChaser) {
+                moveToward(ball.position(), profile(manager).chaseSpeed());
+            } else {
+                moveToward(zone, 1.05D);
+            }
+            return;
+        }
+
+        // In reach: bump it over the net — deep and wide on HARD, looser on EASY.
+        if (kickCooldown == 0) {
+            ball.volleyStrike(npc, volleyTarget(level, settings, center,
+                    halfW, halfL, -inward, false));
+            kickCooldown = VOLLEY_STRIKE_COOLDOWN;
+            npc.startKickWindup();
+        }
+        moveToward(ball.position(), 1.05D);
+    }
+
+    /**
+     * Landing point for a volleyball strike. {@code towardSign} points from the
+     * net into the target half (negative for the north court, positive for the
+     * south). Serves and rallies both aim there; difficulty widens or tightens
+     * the spread so bot skill actually changes the rally outcome.
+     */
+    private Vec3 volleyTarget(ServerLevel level, MatchSettings settings, BlockPos center,
+                              int halfW, int halfL, int towardSign, boolean serve) {
+        MatchDifficulty difficulty = settings.getDifficulty();
+        double jitterX = difficulty == MatchDifficulty.EASY ? 5.0D
+                : difficulty == MatchDifficulty.HARD ? 1.1D : 2.6D;
+        double depthMin;
+        double depthMax;
+        if (serve || difficulty == MatchDifficulty.HARD) {
+            // Keep serves and hard-mode attacks deep near the baseline.
+            depthMin = Math.max(2.0D, halfL * 0.55D);
+            depthMax = Math.max(depthMin + 0.5D, halfL - 1.0D);
+        } else {
+            depthMin = 2.0D;
+            depthMax = Math.max(3.0D, halfL * 0.85D);
+        }
+        double depth = depthMin + level.random.nextDouble() * (depthMax - depthMin);
+        double xSpread = Math.max(1.0D, halfW - 1.0D);
+        double xOffset = (level.random.nextDouble() * 2.0D - 1.0D)
+                * Math.min(xSpread, jitterX + xSpread * 0.25D);
+        xOffset = Math.max(-xSpread, Math.min(xSpread, xOffset));
+        // Hard bots favour the corners: bias half the attempts to the sideline.
+        if (difficulty == MatchDifficulty.HARD && level.random.nextBoolean()) {
+            xOffset = Math.copySign(xSpread, xOffset == 0.0D ? level.random.nextBoolean() ? 1.0D : -1.0D : xOffset);
+        }
+        return new Vec3(center.getX() + 0.5D + xOffset,
+                center.getY(),
+                center.getZ() + 0.5D + towardSign * depth);
+    }
+
+    /**
+     * Zonal court position for a squad slot in the team's own half: a front
+     * player near the net plus a back row deep near the baseline, scaled to
+     * the configured team size.
+     */
+    private static Vec3 volleyZone(BlockPos center, int halfW, int halfL, int inward,
+                                   int teamSize, int squadIndex) {
+        double[][] layout = switch (teamSize) {
+            case 1 -> new double[][]{{0.0D, 4.5D}};
+            case 2 -> new double[][]{{-3.5D, 5.5D}, {3.5D, 5.5D}};
+            case 3 -> new double[][]{{2.0D, 1.8D}, {-3.5D, 5.5D}, {3.5D, 5.5D}};
+            case 4 -> new double[][]{{-2.0D, 1.8D}, {2.0D, 1.8D},
+                    {-3.5D, 5.8D}, {3.5D, 5.8D}};
+            default -> new double[][]{{-2.0D, 1.8D}, {2.0D, 1.8D},
+                    {-3.5D, 5.8D}, {3.5D, 5.8D}, {0.0D, 6.0D}};
+        };
+        double[] spot = layout[Math.floorMod(squadIndex, layout.length)];
+        double xSpread = Math.max(0.0D, halfW - 1.5D);
+        double xOffset = Math.max(-xSpread, Math.min(xSpread, spot[0]));
+        double depth = Math.min(spot[1], Math.max(1.5D, halfL - 1.0D));
+        return new Vec3(center.getX() + 0.5D + xOffset,
+                center.getY(),
+                center.getZ() + 0.5D + inward * depth);
     }
 
     /**

@@ -8,7 +8,10 @@ import net.minecraft.util.Mth;
  */
 public enum BallType {
     SOCCER(0.58D, 0.60D, 0.80D, 0.045D, "soccer"),
-    BASKETBALL(0.78D, 0.68D, 0.86D, 0.050D, "basketball");
+    BASKETBALL(0.78D, 0.68D, 0.86D, 0.050D, "basketball"),
+    // Lighter and floatier so a struck ball hangs in the air and clears the
+    // 2-block net; lower gravity keeps rallies long and readable.
+    VOLLEYBALL(0.64D, 0.52D, 0.82D, 0.028D, "volleyball");
 
     private final double bounceDamping;
     private final double wallDamping;

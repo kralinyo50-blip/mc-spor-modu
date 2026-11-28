@@ -21,9 +21,10 @@ import net.minecraftforge.network.simple.SimpleChannel;
  */
 public final class ModNetwork {
 
-    // "9" adds the directional scoreboard panel and the reworked ad-board
-    // renderer; client and server accept only this exact version.
-    private static final String PROTOCOL_VERSION = "9";
+    // "10" adds the volleyball sport, matchday animations (celebration /
+    // dejected poses) and the team mascot entity; client and server accept
+    // only this exact version.
+    private static final String PROTOCOL_VERSION = "10";
 
     public static SimpleChannel CHANNEL;
 

@@ -2,6 +2,7 @@ package com.mcsport.entity;
 
 import com.mcsport.match.BallType;
 import com.mcsport.match.MatchManager;
+import com.mcsport.match.Team;
 import com.mcsport.registry.ModBlocks;
 import com.mcsport.registry.ModEntities;
 import com.mcsport.registry.ModItems;
@@ -72,6 +73,17 @@ public class SoccerBallEntity extends Entity {
     private float spin;
     /** Keeper holding the ball; while non-null the ball follows the carrier and skips physics. */
     private Entity carrier;
+    /**
+     * Previous-tick ground state, used to detect the exact tick a volleyball
+     * lands so the server can award the point only on first contact.
+     */
+    private boolean wasOnGround;
+    /**
+     * Volleyball rally bookkeeping: bumped by every deliberate strike so the
+     * server can count the 3-touch limit per side, plus the team that struck.
+     */
+    private int touchSerial;
+    private byte touchTeam = (byte) Team.SPECTATOR.ordinal();
     /**
      * Last real player to strike this ball. Server-side only, not synched: it
      * lets goal detection credit the scorer for advancements. A bot touch or
@@ -362,6 +374,26 @@ public class SoccerBallEntity extends Entity {
         if (kickCooldown > 0 || !isAlive() || carrier != null) {
             return;
         }
+        if (getBallType() == BallType.VOLLEYBALL) {
+            // A volleyball is struck up and over the net: aim along the player's
+            // horizontal facing and always lob it high so it clears the barrier.
+            Vec3 look = player.getLookAngle();
+            Vec3 flat = new Vec3(look.x, 0.0D, look.z);
+            if (flat.lengthSqr() < 1.0E-6D) {
+                flat = new Vec3(-Math.sin(Math.toRadians(player.getYRot())), 0.0D,
+                        Math.cos(Math.toRadians(player.getYRot())));
+            }
+            flat = flat.normalize();
+            setDeltaMovement(flat.x * 0.85D, 0.6D, flat.z * 0.85D);
+            visualYaw = player.getYRot();
+            spin = 0.0F;
+            lastPlayerKicker = player.getUUID();
+            recordTouch(player);
+            kickCooldown = KICK_COOLDOWN_TICKS;
+            hasImpulse = true;
+            level().playSound(null, this, ModSounds.KICK.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
+            return;
+        }
         Vec3 look = player.getLookAngle();
         double clamped = Mth.clamp(power, 0.1F, 1.5F);
         double speed = (0.55D + clamped * 1.35D) * shotFactor();
@@ -370,6 +402,7 @@ public class SoccerBallEntity extends Entity {
         visualYaw = player.getYRot();
         applyPlayerSpin(player);
         lastPlayerKicker = player.getUUID();
+        recordTouch(player);
         kickCooldown = KICK_COOLDOWN_TICKS;
         hasImpulse = true;
         level().playSound(null, this, ModSounds.KICK.get(), SoundSource.PLAYERS, 1.0F, 1.0F);
@@ -384,6 +417,7 @@ public class SoccerBallEntity extends Entity {
         double factor = shotFactor();
         setDeltaMovement(look.x * 0.75D * factor, 0.18D, look.z * 0.75D * factor);
         lastPlayerKicker = player.getUUID();
+        recordTouch(player);
         visualYaw = player.getYRot();
         applyPlayerSpin(player);
         kickCooldown = KICK_COOLDOWN_TICKS;
@@ -396,8 +430,11 @@ public class SoccerBallEntity extends Entity {
         if (level().isClientSide || carrier != null) {
             return;
         }
-        ItemStack stack = new ItemStack(getBallType() == BallType.BASKETBALL
-                ? ModItems.BASKETBALL.get() : ModItems.SOCCER_BALL.get());
+        ItemStack stack = new ItemStack(switch (getBallType()) {
+            case BASKETBALL -> ModItems.BASKETBALL.get();
+            case VOLLEYBALL -> ModItems.VOLLEYBALL.get();
+            default -> ModItems.SOCCER_BALL.get();
+        });
         if (!player.getInventory().add(stack)) {
             player.drop(stack, false);
         }
@@ -427,6 +464,7 @@ public class SoccerBallEntity extends Entity {
         spin = 0.0F;
         // A bot touch breaks the player's scoring attribution chain.
         lastPlayerKicker = null;
+        recordTouch(mob);
         kickCooldown = 8;
         hasImpulse = true;
         level().playSound(null, this, ModSounds.KICK.get(), SoundSource.PLAYERS, 0.9F, 1.0F);
@@ -452,6 +490,7 @@ public class SoccerBallEntity extends Entity {
         setDeltaMovement(dir.x * boosted, arc, dir.z * boosted);
         visualYaw = mob.getYRot();
         spin = 0.0F;
+        recordTouch(mob);
         kickCooldown = 10;
         hasImpulse = true;
         level().playSound(null, this, ModSounds.KICK.get(), SoundSource.PLAYERS, 1.0F, 0.85F);
@@ -475,6 +514,65 @@ public class SoccerBallEntity extends Entity {
         setDeltaMovement(dir.x * 0.62D, 0.46D, dir.z * 0.62D);
         spin = 0.0F;
         hasImpulse = true;
+    }
+
+    /**
+     * Volleyball strike: sends the ball on a high arc toward {@code target}
+     * (usually a point in the opponent court) so it clears the 2-block net.
+     * Used by both players and the bot brain for the same satisfying bump.
+     */
+    public void volleyStrike(LivingEntity mob, Vec3 target) {
+        if (kickCooldown > 0 || !isAlive() || carrier != null) {
+            return;
+        }
+        Vec3 flat = new Vec3(target.x - position().x, 0.0D, target.z - position().z);
+        if (flat.lengthSqr() < 1.0E-6D) {
+            return;
+        }
+        flat = flat.normalize();
+        double speed = 0.85D;
+        setDeltaMovement(flat.x * speed, 0.6D, flat.z * speed);
+        visualYaw = mob.getYRot();
+        spin = 0.0F;
+        lastPlayerKicker = mob instanceof Player player ? player.getUUID() : null;
+        recordTouch(mob);
+        kickCooldown = 10;
+        hasImpulse = true;
+        level().playSound(null, this, ModSounds.KICK.get(), SoundSource.PLAYERS, 0.8F, 1.0F);
+    }
+
+    /**
+     * Bumps the volleyball touch serial and remembers which side struck the
+     * ball; the MatchManager counts consecutive touches off this to enforce
+     * the 3-touch limit. Safe to call from every sport — football simply
+     * never reads the counters.
+     */
+    private void recordTouch(LivingEntity mob) {
+        touchSerial++;
+        if (mob != null && mob.level() instanceof ServerLevel serverLevel) {
+            touchTeam = (byte) MatchManager.get(serverLevel).teamOf(mob).ordinal();
+        }
+    }
+
+    /** Monotonic strike counter; the manager diffs it to spot new touches. */
+    public int getTouchSerial() {
+        return touchSerial;
+    }
+
+    /** Side that struck the ball most recently. */
+    public Team getTouchTeam() {
+        return Team.byOrdinal(touchTeam);
+    }
+
+    /**
+     * Returns true exactly once, on the tick the ball transitions from airborne
+     * to the ground. The volleyball scoring logic consumes this so a ball that
+     * bounces or rests never counts more than one point.
+     */
+    public boolean consumeLanding() {
+        boolean landed = onGround() && !wasOnGround;
+        wasOnGround = onGround();
+        return landed;
     }
 
     /** Called by the goal detector after a scored goal to move the ball out. */

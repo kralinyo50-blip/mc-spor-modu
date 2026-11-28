@@ -78,6 +78,11 @@ public class SoccerNpcEntity extends PathfinderMob {
     // Post-match farewell wave before the squad despawns.
     private static final EntityDataAccessor<Byte> DATA_WAVE =
             SynchedEntityData.defineId(SoccerNpcEntity.class, EntityDataSerializers.BYTE);
+    // Matchday animations: a goal celebration and a dejected foul reaction.
+    private static final EntityDataAccessor<Byte> DATA_CELEBRATE =
+            SynchedEntityData.defineId(SoccerNpcEntity.class, EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Byte> DATA_DEJECTED =
+            SynchedEntityData.defineId(SoccerNpcEntity.class, EntityDataSerializers.BYTE);
 
     // Bot fatigue (server-side only). Accumulates once per second while the
     // fatigue option is on and the match runs; a freshly spawned substitute
@@ -89,6 +94,10 @@ public class SoccerNpcEntity extends PathfinderMob {
 
     /** Full-time ceremony: wave for this long, then despawn. */
     public static final int WAVE_DURATION_TICKS = 70;
+    // Goal celebration: a jump-and-pump pose played by the scoring side.
+    public static final int CELEBRATE_DURATION_TICKS = 55;
+    // Dejected reaction after a personal foul / card: head down, shoulders slumped.
+    public static final int DEJECTED_DURATION_TICKS = 45;
 
     public SoccerNpcEntity(EntityType<? extends PathfinderMob> type, Level level) {
         super(type, level);
@@ -111,6 +120,8 @@ public class SoccerNpcEntity extends PathfinderMob {
         this.entityData.define(DATA_WALL, (byte) 0);
         this.entityData.define(DATA_KICK_WINDUP, (byte) 0);
         this.entityData.define(DATA_WAVE, (byte) 0);
+        this.entityData.define(DATA_CELEBRATE, (byte) 0);
+        this.entityData.define(DATA_DEJECTED, (byte) 0);
     }
 
     @Override
@@ -154,6 +165,12 @@ public class SoccerNpcEntity extends PathfinderMob {
             }
             if (getWaveTicks() > 0) {
                 setWaveTicks((byte) (getWaveTicks() - 1));
+            }
+            if (getCelebrateTicks() > 0) {
+                setCelebrateTicks((byte) (getCelebrateTicks() - 1));
+            }
+            if (getDejectedTicks() > 0) {
+                setDejectedTicks((byte) (getDejectedTicks() - 1));
             }
             if (tickCount > 0 && tickCount % 20 == 0) {
                 MatchManager manager = MatchManager.get((net.minecraft.server.level.ServerLevel) level());
@@ -382,6 +399,44 @@ public class SoccerNpcEntity extends PathfinderMob {
 
     private void setWaveTicks(byte ticks) {
         this.entityData.set(DATA_WAVE, ticks);
+    }
+
+    // --------------------------------------------------------------
+    // Matchday animations: goal celebration and dejected reaction
+    // --------------------------------------------------------------
+
+    public byte getCelebrateTicks() {
+        return this.entityData.get(DATA_CELEBRATE);
+    }
+
+    public boolean isCelebrating() {
+        return getCelebrateTicks() > 0;
+    }
+
+    /** Plays the jump-and-pump celebration for a short, fixed duration. */
+    public void startCelebrate() {
+        setCelebrateTicks((byte) CELEBRATE_DURATION_TICKS);
+    }
+
+    private void setCelebrateTicks(byte ticks) {
+        this.entityData.set(DATA_CELEBRATE, ticks);
+    }
+
+    public byte getDejectedTicks() {
+        return this.entityData.get(DATA_DEJECTED);
+    }
+
+    public boolean isDejected() {
+        return getDejectedTicks() > 0;
+    }
+
+    /** Slumped, head-down reaction after committing a foul that drew a card. */
+    public void startDejected() {
+        setDejectedTicks((byte) DEJECTED_DURATION_TICKS);
+    }
+
+    private void setDejectedTicks(byte ticks) {
+        this.entityData.set(DATA_DEJECTED, ticks);
     }
 
     @Override
